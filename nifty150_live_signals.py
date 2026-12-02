@@ -801,8 +801,30 @@ def update_momentum(state, universe):
     nscores = momentum_scores(daily, nxt)
     ranking = sorted(nscores, key=nscores.get, reverse=True)
     closed = [m for m in sorted(months) if months[m].get("closed")]
+    # 200-DMA switch: the filtered version holds the portfolio only in months that start with NIFTY
+    # above its 200-day average (decided at the last close before the month), and cash otherwise
+    nh = daily_history("NIFTY 50", INDEX_TICKERS["NIFTY 50"])
+    nd = _daily_frame(nh)["close"] if nh is not None else None
+
+    def dma_state(before):
+        if nd is None:
+            return None
+        c = nd[nd.index < pd.Timestamp(before)]
+        if len(c) < 200:
+            return None
+        return {"ok": bool(c.iloc[-1] > c.iloc[-200:].mean()), "close": float(c.iloc[-1]), "dma": float(c.iloc[-200:].mean())}
+    for m in list(months):
+        if "dma_ok" not in months[m]:
+            st_ = dma_state(months[m]["start"])
+            months[m]["dma_ok"] = None if st_ is None else st_["ok"]
+    dma_now = dma_state(datetime.now(IST).strftime("%Y-%m-%d") + " 23:59")
 
     def cum(key):
+        if key == "filt":
+            vals = [months[m]["net"] if months[m].get("dma_ok") is not False else 0.0 for m in closed]
+            live = mtd if cur.get("dma_ok") is not False else 0.0
+            vals = vals + [live]
+            return float(np.prod([1 + v for v in vals]) - 1) if vals else None
         vals = [months[m]["net"] if key == "net" else (months[m]["ew"] if key == "ew" else months[m]["bench"].get(key))
                 for m in closed]
         live = {"net": mtd, "ew": float(np.mean(ew_now)) if ew_now else None}.get(key, bench_mtd.get(key))
@@ -817,8 +839,9 @@ def update_momentum(state, universe):
         "next_out": [s for s in cur["holdings"] if s not in ranking[:MOM_TOP]],
         "ranking": [(s, nscores[s]) for s in ranking[:60]],
         "history": [{"month": m, "net": months[m]["net"], "ew": months[m].get("ew"), "bench": months[m].get("bench", {}),
-                     "turnover": months[m]["turnover"]} for m in closed],
-        "cum": {"portfolio": cum("net"), "ew": cum("ew"), **{n: cum(n) for n in MOM_BENCH}},
+                     "turnover": months[m]["turnover"], "dma_ok": months[m].get("dma_ok")} for m in closed],
+        "cum": {"portfolio": cum("net"), "ew": cum("ew"), "filt": cum("filt"), **{n: cum(n) for n in MOM_BENCH}},
+        "dma": {"month_ok": cur.get("dma_ok"), "now": dma_now},
         "prev_holdings": months[closed[-1]]["holdings"] if closed else [],
     }
 
@@ -2204,6 +2227,23 @@ def _momentum_view_html(state, sectors):
         f'<div class="panel kpi"><div class="k">Next rebalance ({e(mon(v["next_month"]))})</div>'
         f'<div class="v">{len(v["next_in"])} in · {len(v["next_out"])} out</div>'
         f'<div class="s">at the first session’s open · already determined by data</div></div>')
+    dm = v.get("dma") or {}
+    now_d = dm.get("now") or {}
+    if dm.get("month_ok") is None:
+        sw_state = '<span class="tag mute">not enough NIFTY history</span>'
+    elif dm["month_ok"]:
+        sw_state = '<span class="tag up">INVESTED this month</span>'
+    else:
+        sw_state = '<span class="tag dn">IN CASH this month</span>'
+    now_txt = (f'NIFTY {now_d["close"]:,.0f} is <b class="{"up" if now_d["ok"] else "dn"}">{"above" if now_d["ok"] else "below"}</b> '
+               f'its 200-day average ({now_d["dma"]:,.0f}, {(now_d["close"] / now_d["dma"] - 1) * 100:+.1f}%) — '
+               f'{"next month starts invested if it stays there" if now_d["ok"] else "next month starts in cash if it stays there"}'
+               if now_d else "NIFTY history unavailable")
+    switch = (f'<div class="panel mkt {"up" if dm.get("month_ok") else "dn"}" style="margin:0 0 14px">'
+              f'<b>200-DMA switch (optional):</b> the filtered version holds this portfolio only in months that start with NIFTY '
+              f'above its 200-day average, and cash otherwise. {sw_state}<div class="sm" style="margin-top:4px">{now_txt}. '
+              f'Since {e(mon(since))}: always invested {pct(cum.get("portfolio"))} · with the switch {pct(cum.get("filt"))}. '
+              f'In the 5-year backtest the switch cut the worst drawdown from −32% to −18% but gave up about 13 points a year.</div></div>')
     leaving = set(v["next_out"])
     hold = "".join(
         f'<tr data-sym="{e(r["sym"])}" data-mtd="{r["mtd"] if r["mtd"] is not None else -9}" data-score="{r["score"]}">'
@@ -2222,7 +2262,9 @@ def _momentum_view_html(state, sectors):
     hist = "".join(
         f'<tr><td>{e(mon(h["month"]))}</td><td class="r">{pct(h["net"])}</td>'
         f'<td class="r">{pct(h["bench"].get("NIFTY 500", h["bench"].get("NIFTY 200")))}</td><td class="r">{pct(h["bench"].get("Momentum ETF"))}</td>'
-        f'<td class="r">{pct(h.get("ew"))}</td><td class="r">{h["turnover"] * 100:.0f}%</td></tr>' for h in reversed(v["history"]))
+        f'<td class="r">{pct(h.get("ew"))}</td>'
+        f'<td class="r">{pct(h["net"] if h.get("dma_ok") is not False else 0.0)}{"" if h.get("dma_ok") is not False else " <span class=sm>cash</span>"}</td>'
+        f'<td class="r">{h["turnover"] * 100:.0f}%</td></tr>' for h in reversed(v["history"]))
     chips = lambda xs, kind: " ".join(f'<span class="tag {kind}">{e(x)}</span>' for x in xs) or '<span class="fa">none</span>'  # noqa: E731
 
     def tbl(head, rows, empty):
@@ -2231,6 +2273,7 @@ def _momentum_view_html(state, sectors):
 
     return f"""<div class="sh"><h2>Momentum portfolio — paper tracking</h2><span class="meta">top {MOM_TOP} by 12-1 momentum · equal weight · rebalanced monthly</span></div>
 <div class="kpis">{kpis}</div>
+{switch}
 <section><div class="sh"><h2>Holdings — {e(mon(v["month"]))}</h2><span class="meta">bought at the open on {e(fmt_day(v["start"]))} · turnover {v["turnover"] * 100:.0f}% · costs included</span></div>
 {tbl('<th class="r">#</th><th>Stock</th><th class="hide-md">Sector</th><th class="r">12-1 momentum</th><th class="r">Entry</th><th class="r">Now</th><th class="r">Month to date</th><th>Daily trend</th><th>Next month</th>', hold, "")}</section>
 {_momentum_orders_html(v, state, load_trading_config()["momentum"])}
@@ -2239,7 +2282,7 @@ def _momentum_view_html(state, sectors):
 <b>Going out:</b> {chips(v["next_out"], "dn")}</div>
 <div style="margin-top:12px">{tbl('<th class="r">#</th><th>Stock</th><th class="hide-md">Sector</th><th class="r">12-1 momentum</th><th>Daily trend</th>', ranking, "")}</div></section>
 <section><div class="sh"><h2>Month by month</h2><span class="meta">paper results after costs</span></div>
-{tbl('<th>Month</th><th class="r">Portfolio</th><th class="r">NIFTY 500</th><th class="r">Momentum ETF</th><th class="r">Equal weight</th><th class="r">Turnover</th>', hist, "First month in progress — results appear here as each month closes.")}</section></div>
+{tbl('<th>Month</th><th class="r">Portfolio</th><th class="r">NIFTY 500</th><th class="r">Momentum ETF</th><th class="r">Equal weight</th><th class="r" title="Cash in months that started with NIFTY below its 200-day average">With 200-DMA switch</th><th class="r">Turnover</th>', hist, "First month in progress — results appear here as each month closes.")}</section></div>
 <details class="note below"><summary>Rules and caveats</summary><b>Rules</b> (same as momentum_backtest.py): at each month-end, rank the stocks by their return over the past
 12 months skipping the latest month; hold the top {MOM_TOP} in equal weight from the next month's first open; charge delivery costs
 (~{MOM_COST:.2f}% per round trip) on every stock swapped. Universe: the Nifty 500 (October 2026 was formed from the earlier
