@@ -21,6 +21,10 @@ on:
         description: "Run a full scan now, even outside market hours (refreshes the dashboard)"
         type: boolean
         default: false
+      warm:
+        description: "Pre-market warm-up only (the day's long downloads; started by the Scan pacer at 8:30 AM)"
+        type: boolean
+        default: false
       backfill:
         description: "Backfill the accuracy history to ~40 sessions (one-off, ~10 min; no alerts)"
         type: boolean
@@ -73,7 +77,7 @@ jobs:
           TELEGRAM_UNTIL: ${{ vars.TELEGRAM_UNTIL }}
           # TELEGRAM_SYMBOLS = NIFTY 50 (default) | comma-separated names | all
           TELEGRAM_SYMBOLS: ${{ vars.TELEGRAM_SYMBOLS }}
-        run: python -u nifty150_live_signals.py ${{ github.event.schedule == '0 3 * * 1-5' && '--warm' || (inputs.test_telegram && '--test-telegram' || (inputs.backfill && '--backfill' || (inputs.full_scan && '--test' || '--once'))) }}
+        run: python -u nifty150_live_signals.py ${{ (github.event.schedule == '0 3 * * 1-5' || inputs.warm) && '--warm' || (inputs.test_telegram && '--test-telegram' || (inputs.backfill && '--backfill' || (inputs.full_scan && '--test' || '--once'))) }}
 
       # The scan (or, outside market hours, the last saved state) writes
       # dashboard.html. It is published to GitHub Pages only in encrypted form

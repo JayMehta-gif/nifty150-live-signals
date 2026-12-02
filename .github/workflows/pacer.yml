@@ -1,0 +1,33 @@
+name: Scan pacer
+
+# Starts every scan on time (GitHub's cron runs hours late or not at all). One
+# pacer runs at a time; each hands over to a fresh one before the 6-hour job
+# limit, so the chain keeps going. The schedules below only (re)start the chain
+# if it ever stops — any one of them firing, however late, is enough.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "45 2 * * 1-5"
+    - cron: "15 5 * * 1-5"
+    - cron: "30 8 * * 1-5"
+    - cron: "0 14 * * 0-4"
+
+concurrency:
+  group: scan-pacer
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  pace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start scans on time
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: python -u pacer.py
