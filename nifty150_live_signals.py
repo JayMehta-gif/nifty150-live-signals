@@ -1546,6 +1546,9 @@ details.more[open]>summary{margin-bottom:4px}
 .fbtn{height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--muted);
 font:inherit;font-size:12px;font-weight:700;cursor:pointer}
 .fbtn.on{border-color:var(--accent);color:var(--accent)}
+.rbtn{display:inline-flex;align-items:center;gap:6px}.rbtn.spin svg{animation:rf 1s linear infinite}@keyframes rf{to{transform:rotate(360deg)}}
+.rf-dlg{max-width:440px;width:calc(100% - 32px);color:var(--fg);padding:18px}.rf-dlg::backdrop{background:rgba(0,0,0,.5)}
+@media (max-width:560px){.rbtn .lbl{display:none}}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
 /* index strip */
 .idx{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:22px}
@@ -1657,6 +1660,39 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:v
 
 # Money-flow chart (Sankey + bubbles), drawn in the browser from the MF data. A raw string,
 # so its backslashes (<\/ inside JS strings) reach the page untouched.
+# Refresh button: starts a full scan through the GitHub API with a token kept only in the
+# viewer's browser (localStorage), then reloads the page when the run has published.
+REFRESH_JS = r'''(()=>{const REPO='JayMehta-gif/nifty150-live-signals',API='https://api.github.com/repos/'+REPO;
+const btn=document.getElementById('refresh'),dlg=document.getElementById('rf-dlg');if(!btn||!dlg)return;
+const msg=document.getElementById('rf-msg'),inp=document.getElementById('rf-token');
+const getTok=()=>{try{return localStorage.getItem('gh_token')||''}catch(e){return ''}};
+const setTok=v=>{try{v?localStorage.setItem('gh_token',v):localStorage.removeItem('gh_token')}catch(e){}};
+const say=(t,busy)=>{btn.title=t;btn.classList.toggle('spin',!!busy);const l=btn.querySelector('.lbl');if(l)l.textContent=busy?'Scanning…':'Refresh'};
+const H=t=>({'Authorization':'Bearer '+t,'Accept':'application/vnd.github+json'});
+async function start(){const t=getTok();if(!t){dlg.showModal();return}
+ say('Starting a full scan…',true);
+ try{const r=await fetch(API+'/actions/workflows/live-signals.yml/dispatches',{method:'POST',headers:{...H(t),'Content-Type':'application/json'},
+   body:JSON.stringify({ref:'main',inputs:{full_scan:'true'}})});
+  if(r.status===401||r.status===403||r.status===404){say('Token rejected');msg.textContent='GitHub rejected the token ('+r.status+'). It needs Actions: Read and write on this repository.';dlg.showModal();return}
+  if(!r.ok){say('Could not start ('+r.status+')');return}
+  const since=Date.now()-60000;watch(t,since)}catch(e){say('Network error: '+e.message)}}
+async function watch(t,since){
+ for(let i=0;i<60;i++){await new Promise(z=>setTimeout(z,20000));
+  try{const r=await fetch(API+'/actions/workflows/live-signals.yml/runs?per_page=3&event=workflow_dispatch',{headers:H(t)});
+   const j=await r.json();const run=(j.workflow_runs||[]).find(x=>Date.parse(x.created_at)>=since);
+   if(!run){say('Waiting for GitHub to start the run…',true);continue}
+   if(run.status!=='completed'){say('Scan '+run.status.replace('_',' ')+' · run #'+run.run_number,true);continue}
+   if(run.conclusion!=='success'){say('Scan finished: '+run.conclusion);return}
+   say('Scan done — publishing the page…',true);await new Promise(z=>setTimeout(z,60000));location.reload();return}catch(e){}}
+ say('Still running — reload the page in a few minutes')}
+btn.onclick=start;
+document.getElementById('rf-save').onclick=()=>{const v=inp.value.trim();if(!v){msg.textContent='Paste a token first.';return}
+ setTok(v);inp.value='';dlg.close();start()};
+document.getElementById('rf-forget').onclick=()=>{setTok('');msg.textContent='Token removed from this browser.'};
+document.getElementById('rf-close').onclick=()=>dlg.close();
+if(getTok())btn.classList.add('ready');})();
+'''
+
 MONEYFLOW_JS = r'''(()=>{if(typeof MF==='undefined'||!MF)return;
 const el=document.getElementById('mf-sankey');if(!el)return;
 const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2894,6 +2930,7 @@ document.documentElement.dataset.theme=t;}}catch(e){{}}</script>
 <div class="bar1"><div class="brand"><div class="logo"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 4 8-9"/><path d="M15 7h5v5"/></svg></div><div style="min-width:0"><h1>Technical Dashboard</h1>
 <div class="sub">SuperTrend ({ATR_PERIOD}×{MULTIPLIER:g}) + ADX DI · {sub} · prices: {e(meta.get("prices", "Yahoo · ~15 min delayed"))} · candles: {e((meta.get("candles") or "Yahoo · ~15 min delayed").split(" · ")[0])}</div></div></div>
 <div class="tools-r"><button class="fbtn on" id="focus" title="Focus: only Nifty 100 stocks + indices, and only signals from 9:45 AM to 2:30 PM. Click to show everything.">Focus</button>
+<button class="fbtn rbtn" id="refresh" title="Run a full scan now"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span class="lbl">Refresh</span></button>
 <span class="status" id="status"><i></i><span class="lbl">Waiting</span></span>
 <button class="iconbtn theme" id="theme" title="Light / dark" aria-label="Switch light or dark theme">
 <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -3048,6 +3085,17 @@ trend read, not a trade signal: in backtests (ema_cross_report.md) trading the c
 SELL signals and the accuracy figures are not from the original backtests. Not investment advice.</div>
 </main>
 <script>{data_js}</script>
+<dialog id="rf-dlg" class="panel rf-dlg"><h3 style="margin:0 0 6px">Run a scan from here</h3>
+<p class="sm" style="margin:0 0 10px">The Refresh button starts the GitHub workflow for you. It needs a GitHub token, saved only in this browser
+and sent only to GitHub. Create one at GitHub → Settings → Developer settings → Fine-grained tokens: repository access
+<b>only nifty150-live-signals</b>, permission <b>Actions: Read and write</b>.</p>
+<input id="rf-token" type="password" placeholder="github_pat_…" autocomplete="off" style="width:100%;height:34px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg)">
+<div class="sm" id="rf-msg" style="margin:6px 0;color:var(--dn)"></div>
+<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+<a class="fbtn" style="display:inline-flex;align-items:center;text-decoration:none" href="https://github.com/JayMehta-gif/nifty150-live-signals/actions/workflows/live-signals.yml" target="_blank" rel="noopener">Open GitHub instead</a>
+<button class="fbtn" id="rf-forget">Forget token</button><button class="fbtn" id="rf-close">Close</button>
+<button class="fbtn on" id="rf-save">Save &amp; run</button></div></dialog>
+<script>{REFRESH_JS}</script>
 <script>{MONEYFLOW_JS}</script>
 <script>const STOCKS_GZ="{gz("".join(stock_rows))}";</script>
 <script>const NEAR={WATCHLIST_PCT};
