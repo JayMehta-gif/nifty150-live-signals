@@ -661,12 +661,14 @@ def short_term_breakouts(done, df15, last_day, last_open):
     hi120 = c.rolling(120).max().shift(6)
     vavg = v.rolling(5).mean()
     sig = (c.rolling(5).max() > hi120 * 1.05) & (v > vavg) & (c > c.shift())
+    hi52 = c.rolling(252, min_periods=200).max()   # closing at a 52-week high (information only)
     out = []
     for k in np.nonzero(sig.to_numpy())[0]:
         if k >= len(c) - DAILY_CROSS_DAYS:
             out.append({"date": str(dates[k]), "px": round(float(c[k]), 2), "hi120": round(float(hi120[k]), 2),
                         "volx": round(float(v[k] / vavg[k]), 2) if vavg[k] else None,
-                        "f": int(k == len(c) - 1 and last_open)})
+                        "f": int(k == len(c) - 1 and last_open),
+                        "h52": int(bool(hi52[k] == hi52[k] and c[k] >= hi52[k]))})
     return out
 
 
@@ -2745,6 +2747,8 @@ def write_dashboard(state):
                        if x["f"] else "")
             over = (x["px"] / x["hi120"] - 1) * 100 if x.get("hi120") else None
             volx = f'{x["volx"]:.1f}×' if x.get("volx") else "—"
+            if x.get("h52"):
+                forming += ' <span class="tag ok" title="Closed at a 52-week high that day">52w high</span>'
             stb_list.append((x["date"], info.get("tv20") or 0, (
                 f'<tr data-sym="{e(key)}" data-t="12:00"><td class="mu">{e(fmt_day(x["date"]))}</td><td>{_tv(key)}{forming}</td>'
                 f'<td class="r">{_fmt_price(x["px"])}</td><td class="r">{_pct(over)}</td>'
