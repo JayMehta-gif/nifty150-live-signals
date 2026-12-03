@@ -66,20 +66,21 @@ def next_slot(now):
 
 def main():
     print(f"pacer started {datetime.now(IST):%a %d %b %H:%M:%S} IST", flush=True)
+    handover = START + PACER_HOURS * 3600
+    nxt = next_slot(datetime.now(IST))      # the slot we are waiting for (kept until it fires)
     while True:
-        now = datetime.now(IST)
-        handover = START + PACER_HOURS * 3600
-        nxt = next_slot(now)
-        wake = min(nxt[0].timestamp(), handover) if nxt else handover
+        due = nxt[0].timestamp() if nxt else float("inf")
+        wake = min(due, handover)
         if wake > time.time():
             time.sleep(min(wake - time.time(), 600))   # wake at least every 10 min to re-check
             continue
-        if time.time() >= handover:
-            print("handing over to a fresh pacer", flush=True)
-            dispatch("pacer.yml")
-            return
-        dispatch(nxt[1], nxt[2])
-        time.sleep(61)   # never fire the same slot twice
+        if time.time() >= due:
+            dispatch(nxt[1], nxt[2])
+            nxt = next_slot(datetime.now(IST))       # strictly after now, so a slot fires once
+            continue
+        print("handing over to a fresh pacer", flush=True)
+        dispatch("pacer.yml")
+        return
 
 
 if __name__ == "__main__":
